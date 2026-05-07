@@ -32,7 +32,8 @@ public class ChatScreen extends AppCompatActivity {
     String username;
 
     // Paste your Groq API key here
-   
+    // place your api key here
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
