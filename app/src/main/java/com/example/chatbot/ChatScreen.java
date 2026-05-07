@@ -10,6 +10,14 @@ import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -23,24 +31,27 @@ public class ChatScreen extends AppCompatActivity {
 
     String username;
 
+    // Paste your Groq API key here
+    private static final String GROQ_API_KEY = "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";
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.screen_chat);
 
-        // Connecting Java variables with XML views
         chatLayout = findViewById(R.id.chatLayout);
         messageEditText = findViewById(R.id.messageEditText);
         sendButton = findViewById(R.id.sendButton);
         scrollView = findViewById(R.id.scrollView);
 
-        // Getting username from login screen
         username = getIntent().getStringExtra("username");
 
-        // First chatbot welcome message
+        if (username == null || username.trim().isEmpty()) {
+            username = "User";
+        }
+
         addBotMessage("Welcome " + username + "! How can I help you today?");
 
-        // Send button click
         sendButton.setOnClickListener(v -> {
             String userMessage = messageEditText.getText().toString().trim();
 
@@ -48,14 +59,12 @@ public class ChatScreen extends AppCompatActivity {
                 addUserMessage(userMessage);
                 messageEditText.setText("");
 
-                // Simple chatbot reply for now
-                String botReply = getBotReply(userMessage);
-                addBotMessage(botReply);
+                addBotMessage("Typing...");
+                callGroqAPI(userMessage);
             }
         });
     }
 
-    // Adding user's message on right side
     private void addUserMessage(String message) {
         TextView messageView = new TextView(this);
         messageView.setText(message + "\n" + getCurrentTime());
@@ -77,7 +86,6 @@ public class ChatScreen extends AppCompatActivity {
         scrollToBottom();
     }
 
-    // Adding chatbot message on left side
     private void addBotMessage(String message) {
         TextView messageView = new TextView(this);
         messageView.setText(message + "\n" + getCurrentTime());
@@ -99,30 +107,97 @@ public class ChatScreen extends AppCompatActivity {
         scrollToBottom();
     }
 
-    // Simple bot logic
-    private String getBotReply(String message) {
-        String lowerMessage = message.toLowerCase();
+    private void callGroqAPI(String userMessage) {
 
-        if (lowerMessage.contains("hello") || lowerMessage.contains("hi")) {
-            return "Hello! Nice to chat with you.";
-        } else if (lowerMessage.contains("name")) {
-            return "I am your AI chatbot.";
-        } else if (lowerMessage.contains("help")) {
-            return "Sure, I can help you. Please tell me your question.";
-        } else if (lowerMessage.contains("bye")) {
-            return "Goodbye! Have a great day.";
-        } else {
-            return "Thanks for your message. I am still learning to give better replies.";
-        }
+        new Thread(() -> {
+
+            try {
+                URL url = new URL("https://api.groq.com/openai/v1/chat/completions");
+
+                HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+
+                connection.setRequestMethod("POST");
+                connection.setRequestProperty("Content-Type", "application/json");
+                connection.setRequestProperty("Authorization", "Bearer " + GROQ_API_KEY);
+                connection.setDoOutput(true);
+
+                JSONObject systemMessage = new JSONObject();
+                systemMessage.put("role", "system");
+                systemMessage.put("content", "You are a helpful chatbot. Give simple and clear answers.");
+
+                JSONObject userMessageObject = new JSONObject();
+                userMessageObject.put("role", "user");
+                userMessageObject.put("content", userMessage);
+
+                JSONArray messagesArray = new JSONArray();
+                messagesArray.put(systemMessage);
+                messagesArray.put(userMessageObject);
+
+                JSONObject requestBody = new JSONObject();
+                requestBody.put("model", "llama-3.1-8b-instant");
+                requestBody.put("messages", messagesArray);
+                requestBody.put("temperature", 0.7);
+
+                OutputStream os = connection.getOutputStream();
+                os.write(requestBody.toString().getBytes("utf-8"));
+                os.close();
+
+                int responseCode = connection.getResponseCode();
+
+                BufferedReader reader;
+
+                if (responseCode >= 200 && responseCode < 300) {
+                    reader = new BufferedReader(new InputStreamReader(connection.getInputStream()));
+                } else {
+                    reader = new BufferedReader(new InputStreamReader(connection.getErrorStream()));
+                }
+
+                StringBuilder response = new StringBuilder();
+                String line;
+
+                while ((line = reader.readLine()) != null) {
+                    response.append(line);
+                }
+
+                reader.close();
+
+                JSONObject jsonResponse = new JSONObject(response.toString());
+
+                String botReply;
+
+                if (jsonResponse.has("choices")) {
+                    botReply = jsonResponse
+                            .getJSONArray("choices")
+                            .getJSONObject(0)
+                            .getJSONObject("message")
+                            .getString("content");
+                } else if (jsonResponse.has("error")) {
+                    botReply = "Groq Error: " +
+                            jsonResponse
+                                    .getJSONObject("error")
+                                    .getString("message");
+                } else {
+                    botReply = "Unknown response from Groq.";
+                }
+
+                runOnUiThread(() -> addBotMessage(botReply));
+
+            } catch (Exception e) {
+                e.printStackTrace();
+
+                runOnUiThread(() ->
+                        addBotMessage("Error: " + e.getMessage())
+                );
+            }
+
+        }).start();
     }
 
-    // Getting current time for timestamp
     private String getCurrentTime() {
         SimpleDateFormat sdf = new SimpleDateFormat("hh:mm a", Locale.getDefault());
         return sdf.format(new Date());
     }
 
-    // Automatically scrolling to latest message
     private void scrollToBottom() {
         scrollView.post(() -> scrollView.fullScroll(ScrollView.FOCUS_DOWN));
     }
